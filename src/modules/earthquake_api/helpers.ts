@@ -1,6 +1,10 @@
 import { REGIONAL_BOUNDS } from "./constants";
-import type { MagnitudeCategory, RegionScope } from "./types";
-import { haversineDistanceKm } from "../geolocation";
+import type { MagnitudeCategory, RegionScope, StandardizedEarthquake } from "./types";
+import {
+  haversineDistanceKm,
+  calculateCompassDirection,
+  findDistrictByCoordinates,
+} from "../geolocation";
 
 /**
  * classify the magnitude of the earthquake (based on richter & mercalli's) 
@@ -82,4 +86,87 @@ export function generateMapImageUrl(
   const cleanLat = Math.round(lat * 10000) / 10000;
   const cleanLon = Math.round(lon * 10000) / 10000;
   return `https://static-maps.yandex.ru/1.x/?ll=${cleanLon},${cleanLat}&z=6&size=600,400&l=map&pt=${cleanLon},${cleanLat},pm2rdm`;
+}
+
+/**
+ * resolve label for custom ref coord
+ */
+export function resolveCoordinateReferenceLabel(latitude: number, longitude: number): string {
+  const loc = findDistrictByCoordinates(latitude, longitude);
+  if (loc.found && loc.district_name && loc.state_name) {
+    return loc.district_name === loc.state_name
+      ? loc.state_name
+      : `${loc.district_name}, ${loc.state_name}`;
+  }
+  const cleanLat = Math.round(latitude * 10000) / 10000;
+  const cleanLng = Math.round(longitude * 10000) / 10000;
+  return `${cleanLat}, ${cleanLng}`;
+}
+
+/**
+ * this function is the application formula of: 
+ * Bakun & Wentworth (1997): MMI = 3.67 + 1.17 * M - 3.19 * log10(hypocentral_km).
+ * this is the formula to measure the intensity of shaking at a given distance from the earthquake's epicenter.
+ */
+export function estimateMmiAtDistance(
+  magnitude: number,
+  depthKm: number,
+  distanceKm: number
+): number {
+  const safeDepth = typeof depthKm === "number" && !isNaN(depthKm) ? Math.max(1, depthKm) : 10;
+  const hypocentralDist = Math.sqrt(distanceKm * distanceKm + safeDepth * safeDepth);
+  return 3.67 + 1.17 * magnitude - 3.19 * Math.log10(hypocentralDist);
+}
+
+/**
+ * determines if the earthquake is likely to be felt at a given location based on its magnitude, depth, and distance from the epicenter.
+ * (estimated MMI >= 2.5, roughly Mercalli II-III).
+ */
+export function isEarthquakeFeltAtLocation(
+  magnitude: number,
+  depthKm: number,
+  distanceKm: number
+): boolean {
+  if (magnitude <= 0 || isNaN(magnitude) || isNaN(distanceKm)) return false;
+  return estimateMmiAtDistance(magnitude, depthKm, distanceKm) >= 2.5;
+}
+
+/**
+ * apply distance from coordinates to the earthquake object, returning a new object with updated malaysia_context!
+ */
+export function applyDistanceFromCoordinates<T extends StandardizedEarthquake>(
+  earthquake: T,
+  latitude: number,
+  longitude: number,
+  referenceLabel?: string
+): T {
+  const distKm = haversineDistanceKm(
+    latitude,
+    longitude,
+    earthquake.coordinates.latitude,
+    earthquake.coordinates.longitude
+  );
+  const direction = calculateCompassDirection(
+    latitude,
+    longitude,
+    earthquake.coordinates.latitude,
+    earthquake.coordinates.longitude
+  );
+  const isFelt = isEarthquakeFeltAtLocation(
+    earthquake.magnitude.value,
+    earthquake.coordinates.depth_km,
+    distKm
+  );
+
+  return {
+    ...earthquake,
+    malaysia_context: {
+      ...earthquake.malaysia_context,
+      distance_km: Math.round(distKm),
+      direction,
+      nearest_reference_point:
+        referenceLabel ?? resolveCoordinateReferenceLabel(latitude, longitude),
+    },
+    is_felt: isFelt,
+  };
 }

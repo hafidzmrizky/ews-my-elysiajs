@@ -8,6 +8,7 @@ export {
     normalizeDistrictName,
     resolveStateCode,
     haversineDistanceKm,
+    calculateCompassDirection,
     getStateName,
     isWithinMalaysiaBounds,
     initializeGeo,

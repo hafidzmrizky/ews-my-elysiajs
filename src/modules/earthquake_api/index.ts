@@ -8,6 +8,10 @@ import {
     getEarthquakeById as getFromDb,
     queryEarthquakesFromDb,
 } from "./db";
+import {
+    applyDistanceFromCoordinates,
+    resolveCoordinateReferenceLabel,
+} from "./helpers";
 import type {
     DetailedEarthquake,
     StandardizedEarthquake,
@@ -150,12 +154,26 @@ export async function getEarthquakes(
     data: (StandardizedEarthquake | DetailedEarthquake)[];
     last_updated?: string | null;
 }> {
-    const { scope = "all", min_magnitude = 0, limit = 20, detail = false } = options;
+    const { scope = "all", min_magnitude = 0, limit = 20, detail = false, latitude, longitude } = options;
+
+    const hasCustomCoords =
+        latitude !== undefined &&
+        longitude !== undefined &&
+        !isNaN(latitude) &&
+        !isNaN(longitude);
+
+    const withCustomDistance = <T extends StandardizedEarthquake>(items: T[]): T[] => {
+        if (!hasCustomCoords) return items;
+        const refLabel = resolveCoordinateReferenceLabel(latitude, longitude);
+        return items.map((item) =>
+            applyDistanceFromCoordinates(item, latitude, longitude, refLabel)
+        );
+    };
 
     const lastUpdate = await client.get(REDIS_EARTHQUAKE_KEYS.LAST_UPDATE);
 
     if (detail || min_magnitude > 0) {
-        const results = queryEarthquakesFromDb(options);
+        const results = withCustomDistance(queryEarthquakesFromDb(options));
         return {
             success: true,
             count: results.length,
@@ -173,10 +191,11 @@ export async function getEarthquakes(
     if (cachedStr) {
         try {
             const list: StandardizedEarthquake[] = JSON.parse(cachedStr);
+            const sliced = withCustomDistance(list.slice(0, limit));
             return {
                 success: true,
-                count: Math.min(list.length, limit),
-                data: list.slice(0, limit),
+                count: sliced.length,
+                data: sliced,
                 last_updated: lastUpdate,
             };
         } catch {
@@ -184,7 +203,7 @@ export async function getEarthquakes(
         }
     }
 
-    const dbResults = queryEarthquakesFromDb(options);
+    const dbResults = withCustomDistance(queryEarthquakesFromDb(options));
     return {
         success: true,
         count: dbResults.length,
@@ -197,17 +216,30 @@ export async function getEarthquakes(
  * get by earthquake id (usgs only >.<)
  */
 export async function getEarthquakeById(
-    id: string
+    id: string,
+    coords?: { latitude?: number; longitude?: number }
 ): Promise<DetailedEarthquake | null> {
+    const applyCoords = (eq: DetailedEarthquake): DetailedEarthquake => {
+        if (
+            coords?.latitude !== undefined &&
+            coords?.longitude !== undefined &&
+            !isNaN(coords.latitude) &&
+            !isNaN(coords.longitude)
+        ) {
+            return applyDistanceFromCoordinates(eq, coords.latitude, coords.longitude);
+        }
+        return eq;
+    };
+
     const localEvent = getFromDb(id);
-    if (localEvent) return localEvent;
+    if (localEvent) return applyCoords(localEvent);
 
     if (id.startsWith("us") || id.length >= 8) {
         const rawDetail = await fetchUSGSEventDetail(id);
         if (rawDetail) {
             const normalized = normalizeUSGSEarthquake(rawDetail);
             upsertEarthquake(normalized);
-            return normalized;
+            return applyCoords(normalized);
         }
     }
 
