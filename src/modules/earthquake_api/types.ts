@@ -129,6 +129,7 @@ export interface StandardizedEarthquake {
     time_ago: string;
   };
   tsunami_alert: boolean;
+  is_felt?: boolean;
   status: string;
   visual: {
     map_image_url: string;
@@ -174,6 +175,8 @@ export interface EarthquakeFilterOptions {
   min_magnitude?: number;
   limit?: number;
   detail?: boolean;
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface EarthquakeSyncResult {

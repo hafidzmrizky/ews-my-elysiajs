@@ -7,13 +7,28 @@ import {
 } from "../modules/earthquake_api";
 import { identityMacro } from "../macros/auth";
 import type { RegionScope } from "../modules/earthquake_api/types";
-import { earthQuakeQueryModel } from "../models/earthquake";
+import { earthQuakeQueryModel, earthQuakeCoordinatesQuery } from "../models/earthquake";
 import { AuthHeaderSchema } from "../models/header";
+
+function validateOptionalCoordinates(latitude?: number, longitude?: number): string | null {
+    const hasLat = latitude !== undefined;
+    const hasLng = longitude !== undefined;
+
+    if (hasLat !== hasLng) {
+        return "Both latitude and longitude query parameters must be provided together";
+    }
+
+    if (hasLat && hasLng && (isNaN(latitude) || isNaN(longitude))) {
+        return "latitude and longitude query parameters must be valid numbers";
+    }
+
+    return null;
+}
 
 export const earthquakeRoutes = new Elysia({ prefix: "/earthquake" }).use(identityMacro);
 
 earthquakeRoutes.get("/", async ({ query, status }) => {
-    const { scope, min_magnitude, limit, detail } = query;
+    const { scope, min_magnitude, limit, detail, latitude, longitude } = query;
 
     if (min_magnitude && isNaN(min_magnitude)) {
         return status(400, {
@@ -31,11 +46,22 @@ earthquakeRoutes.get("/", async ({ query, status }) => {
         });
     }
 
+    const coordError = validateOptionalCoordinates(latitude, longitude);
+    if (coordError) {
+        return status(400, {
+            success: false,
+            error: "INVALID_COORDINATES",
+            message: coordError,
+        });
+    }
+
     const result = await getEarthquakes({
         scope,
         min_magnitude,
         limit,
         detail,
+        latitude,
+        longitude,
     });
 
     return status(200, {
@@ -52,13 +78,24 @@ earthquakeRoutes.get("/", async ({ query, status }) => {
         query: earthQuakeQueryModel,
         detail: {
             summary: "List Earthquakes",
-            description: "Returns earthquakes with filters for scope, magnitude, and detail level.",
+            description: "Returns earthquakes with filters for scope, magnitude, detail level, and optional reference coordinates (latitude, longitude) to calculate distance from.",
             tags: ["Earthquake"],
         },
     }
 );
-earthquakeRoutes.get("/:id", async ({ params: { id }, status }) => {
-    const earthquake = await getEarthquakeById(id);
+earthquakeRoutes.get("/:id", async ({ params: { id }, query, status }) => {
+    const { latitude, longitude } = query;
+
+    const coordError = validateOptionalCoordinates(latitude, longitude);
+    if (coordError) {
+        return status(400, {
+            success: false,
+            error: "INVALID_COORDINATES",
+            message: coordError,
+        });
+    }
+
+    const earthquake = await getEarthquakeById(id, { latitude, longitude });
 
     if (!earthquake) {
         return status(404, {
@@ -77,9 +114,10 @@ earthquakeRoutes.get("/:id", async ({ params: { id }, status }) => {
         params: t.Object({
             id: t.String(),
         }),
+        query: earthQuakeCoordinatesQuery,
         detail: {
             summary: "Get Earthquake Details",
-            description: "Fetches single earthquake event with full seismic parameters, USGS data, ShakeMap visual URL, and MetMalaysia datas.",
+            description: "Fetches single earthquake event with full seismic parameters, USGS data, ShakeMap visual URL, and MetMalaysia datas. Accepts optional reference coordinates (latitude, longitude) to calculate distance from.",
             tags: ["Earthquake"],
         },
     }
